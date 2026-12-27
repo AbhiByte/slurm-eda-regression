@@ -1,3 +1,5 @@
 .alumnium/
 .DS_Store
 slurm-*.out
+sleep-*.out
+sleep-*.err

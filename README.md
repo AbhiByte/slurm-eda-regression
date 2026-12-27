@@ -62,3 +62,25 @@ and [sacct](https://slurm.schedmd.com/sacct.html).
   topology, so a hardware mismatch warning is expected. Jobs can still
   use more CPU or RAM than requested. Email notifications are disabled.
 - Optional PMIx plugins for MPI are omitted. The RTL jobs run independently.
+
+## Milestone 1 — Contention, exit codes and job steps
+
+Run these experiments from the controller shell as `engineer`.
+
+1. Submit `sbatch jobs/sleep.sh` three times in quick succession. Each job
+   reserves two CPUs for a 60-second sleep. Watch with
+   [`squeue -i 1`](https://slurm.schedmd.com/squeue.html). Two jobs run and
+   one waits for resources. Stop monitoring with Ctrl+C and use
+   [`scancel <jobid>`](https://slurm.schedmd.com/scancel.html) on a running
+   job. In our run, job 5 waited 52 seconds and started on c1 in the same
+   second that job 3 was cancelled. Check `sleep-<jobid>.out` and
+   `sleep-<jobid>.err` for separate output and error logs.
+2. Submit `sbatch jobs/fail.sh` and `sbatch jobs/fail-strict.sh`.
+   Compare `sacct -o JobID,JobName,State,ExitCode`. Both run `false`.
+   The first script continues to a successful echo. The second uses
+   `set -e` and exits with status 1. Slurm records the
+   [batch script's exit status](https://slurm.schedmd.com/job_exit_code.html).
+3. Compare `hostname` with `srun --nodes=2 --ntasks=4 hostname`.
+   [`srun`](https://slurm.schedmd.com/srun.html) launches four tasks across
+   both workers and waits for them. Inspect `sacct -j <jobid> -o JobID,NTasks,NodeList`
+   to see one allocation and one numbered step containing all four tasks.
