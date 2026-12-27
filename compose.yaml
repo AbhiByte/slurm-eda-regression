@@ -1,0 +1,54 @@
+x-node: &node
+  image: eda-slurm:local
+  working_dir: /work
+  volumes:
+    - .:/work
+    - auth:/etc/munge
+  depends_on:
+    controller:
+      condition: service_healthy
+
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+      MARIADB_DATABASE: slurm_acct_db
+      MARIADB_USER: slurm
+      MARIADB_PASSWORD: local_lab
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 30
+
+  controller:
+    <<: *node
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    hostname: controller
+    volumes:
+      - .:/work
+      - auth:/etc/munge
+      - state:/var/lib/slurm
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "munge -n | unmunge >/dev/null"]
+      interval: 2s
+      retries: 18
+
+  c1:
+    <<: *node
+    hostname: c1
+  c2:
+    <<: *node
+    hostname: c2
+
+volumes:
+  database:
+  auth:
+  state:
