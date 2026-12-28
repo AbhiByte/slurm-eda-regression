@@ -84,3 +84,67 @@ Run these experiments from the controller shell as `engineer`.
    [`srun`](https://slurm.schedmd.com/srun.html) launches four tasks across
    both workers and waits for them. Inspect `sacct -j <jobid> -o JobID,NTasks,NodeList`
    to see one allocation and one numbered step containing all four tasks.
+
+## Milestone 2 — Run an RTL regression with a Slurm job array
+
+One submission tests an [8-bit ALU](rtl/alu.v) across eight reproducible
+seeds. Each seed drives 12 input vectors through ADD, SUB, AND and XOR.
+The [testbench](tb/alu_tb.sv) stops at the first mismatch and prints the
+seed, vector, operands, expected value and actual result.
+
+### Run all eight seeds
+
+From `/work` in the controller shell, compile once with Icarus Verilog,
+submit the array and wait for it to finish.
+
+```bash
+mkdir -p build logs
+iverilog -Wall -g2012 -s alu_tb -o build/alu.vvp rtl/alu.v tb/alu_tb.sv
+array_id=$(sbatch --parsable --wait jobs/sim.sh)
+echo "$array_id"
+sacct -X -j "$array_id" -o JobID,State,ExitCode
+```
+
+Accounting can lag behind job completion. If you see fewer than eight
+individual seed records, repeat the `sacct` command after a few seconds.
+Once all eight appear with final states, run the summary.
+
+```bash
+bash scripts/summarize.sh "$array_id"
+```
+
+The [batch script](jobs/sim.sh) uses `SLURM_ARRAY_TASK_ID` as the seed.
+Each element requests one CPU, so up to four can run at once. Slurm
+expands `%A` to the array ID and `%a` to the seed in each log filename.
+See SchedMD's [job arrays](https://slurm.schedmd.com/job_array.html)
+and [sbatch options](https://slurm.schedmd.com/sbatch.html).
+
+### What the regression caught
+
+Seed 7 exposed a bug in bit 7 of XOR. With both inputs equal to `0x8F`,
+the ALU produced `0x80` because the top bit used OR. The corrected
+implementation uses `a ^ b` across all eight bits.
+
+| Run | Seeds | Passed | Failed |
+| --- | --- | ---: | ---: |
+| Before the fix | 0–7 | 4 | 4 |
+| Retry after recompiling | 4–7 | 4 | 0 |
+| Full regression after the fix | 0–7 | 8 | 0 |
+
+To inspect seed 7, replay it with the current build, or retry only
+the four previously failing seeds, use these commands. Recompile after
+any RTL change. The committed design passes all 96 checks.
+
+```bash
+cat "logs/sim-${array_id}_7.out"
+vvp build/alu.vvp +SEED=7
+sbatch --array=4-7 jobs/sim.sh
+```
+
+The [summary script](scripts/summarize.sh) reads
+[`sacct -X`](https://slurm.schedmd.com/sacct.html) to count each array
+element once. It returns `0` for a pass, `1` for a finished regression
+with failures and `2` for invalid input, unavailable accounting or
+inconclusive results. Check the total against the submitted seed count.
+If accounting omits a seed entirely, the script cannot tell whether
+that seed was requested.

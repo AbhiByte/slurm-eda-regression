@@ -3,3 +3,6 @@
 slurm-*.out
 sleep-*.out
 sleep-*.err
+
+/build/
+/logs/
