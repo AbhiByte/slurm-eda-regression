@@ -148,3 +148,56 @@ with failures and `2` for invalid input, unavailable accounting or
 inconclusive results. Check the total against the submitted seed count.
 If accounting omits a seed entirely, the script cannot tell whether
 that seed was requested.
+
+## Milestone 3 — Chain jobs with Slurm dependencies
+
+From `/work` in the controller shell, run the whole pipeline with one command.
+
+```bash
+bash scripts/pipeline.sh
+```
+
+The [submission script](scripts/pipeline.sh) uses
+[`sbatch --parsable`](https://slurm.schedmd.com/sbatch.html#OPT_parsable)
+to capture each job ID. It submits all four stages and exits. Slurm
+starts each downstream stage only after its predecessor succeeds.
+For an [array dependency](https://slurm.schedmd.com/job_array.html#SECTION_JOB-DEPENDENCIES),
+`afterok` requires every seed to pass.
+
+| Stage | What runs | Successful run | Failure experiment |
+| --- | --- | --- | --- |
+| [Lint](jobs/lint.sh) | Icarus checks the RTL and builds the simulator | 68 passed | 79 passed |
+| [Simulate](jobs/sim.sh) | Eight independent seeds | 69 passed 8/8 | 80 failed seeds 4–7 |
+| [Synthesize](jobs/synth.sh) | Yosys writes `build/alu_netlist.json` | 70 completed | 81 blocked |
+| [Report](jobs/report.sh) | Yosys counts cells and finds the longest logic path | 71 completed | 82 blocked |
+
+Use the `sacct` command printed by the script to check completion. Substitute
+your own array and report IDs in this example. Run one pipeline at a time
+per working directory because the jobs share build files.
+
+```bash
+bash scripts/summarize.sh 69
+grep -E 'Number of cells|Longest topological path' logs/report-71.out
+```
+
+The ALU used **121 generic cells**. The longest path crossed **14 logic
+levels** from `b[1]` to `result[7]`. Physical area and timing estimates
+require a target cell library and timing constraints.
+
+### What happens when a seed fails?
+
+In a separate copy of the project, we restored the XOR bug from Milestone 2.
+The RTL compiled, but four simulations failed. We inspected the
+[pending reasons](https://slurm.schedmd.com/job_reason_codes.html) before
+cancelling the two blocked jobs.
+
+```text
+$ squeue -o "%i %j %T %R %E"
+81 alu-synth  PENDING (DependencyNeverSatisfied) afterok:80_*(failed)
+82 alu-report PENDING (Dependency)               afterok:81(unfulfilled)
+```
+
+Synthesis could never start because array 80 had failed. The report still
+waited on synthesis, which remained pending. Neither job consumed a CPU.
+Use [`scancel`](https://slurm.schedmd.com/scancel.html) with your own blocked
+job IDs to clear them. After fixing the RTL, submit a fresh pipeline.
